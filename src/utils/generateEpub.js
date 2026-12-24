@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { optimizeEpubImage } from './optimizeImage'
 
 /**
  * 메시지 배열을 받아 EPUB Blob을 반환 (브라우저 전용, JSZip 기반)
@@ -7,6 +8,10 @@ import JSZip from 'jszip'
  * @returns {Promise<Blob>}
  */
 const COVER_EXT_MAP = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' }
+
+// EPUB 에 넣을 이미지의 긴 변 최대 픽셀
+const COVER_MAX = 1600
+const EMBED_MAX = 1200
 
 /**
  * EPUB 본문 조판 서체.
@@ -38,7 +43,7 @@ export async function generateEpub(messages, meta = {}) {
   // cover 이미지 결정: 업로드 이미지 or canvas 렌더링
   let coverFileName, coverMime, coverB64
   if (meta.coverImage) {
-    const m = meta.coverImage.match(/^data:([^;]+);base64,(.+)$/)
+    const m = (await optimizeEpubImage(meta.coverImage, COVER_MAX)).match(/^data:([^;]+);base64,(.+)$/)
     if (m) {
       coverMime = m[1]
       coverB64 = m[2]
@@ -55,12 +60,13 @@ export async function generateEpub(messages, meta = {}) {
   // 각 챕터 HTML의 base64 이미지를 별도 파일로 분리 (전체 통합 처리)
   const allImages = new Map()
   let imgCounter = 0
-  const processedChapters = chapters.map(ch => {
+  const extractedChapters = chapters.map(ch => {
     const { html, images } = extractBase64Images(ch.html, allImages, imgCounter)
     imgCounter += images.length
     return { ...ch, html }
   })
-  const embeddedImages = [...allImages.values()]
+  const { images: embeddedImages, chapters: processedChapters } =
+    await optimizeEmbeddedImages([...allImages.values()], extractedChapters)
 
   const zip = new JSZip()
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' })
@@ -83,8 +89,7 @@ export async function generateEpub(messages, meta = {}) {
     imagesFolder.file(img.filename, img.data, { base64: true })
   }
 
-  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip' })
-  return blob
+  return zipToEpubBlob(zip)
 }
 
 // ─── 기존 EPUB 불러오기/패치 (책 정보 · 표지만 다시 고치기) ───────
@@ -157,7 +162,8 @@ export async function patchEpubCover(arrayBuffer, { title, author, coverImage })
 
   // 새 표지 준비: 업로드 이미지 있으면 그걸, 없으면 canvas 렌더링으로 대체
   let newCoverFileName, newCoverMime, newCoverB64
-  const m = coverImage?.match(/^data:([^;]+);base64,(.+)$/)
+  const optimizedCover = coverImage && await optimizeEpubImage(coverImage, COVER_MAX)
+  const m = optimizedCover?.match(/^data:([^;]+);base64,(.+)$/)
   if (m) {
     newCoverMime = m[1]
     newCoverB64 = m[2]
@@ -187,7 +193,14 @@ export async function patchEpubCover(arrayBuffer, { title, author, coverImage })
   // (직접 붙이면 선언이 두 번 들어가 다시 파싱할 때 parsererror가 남)
   zip.file(opfPath, new XMLSerializer().serializeToString(opfDoc))
 
-  return zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip' })
+  return zipToEpubBlob(zip)
+}
+
+// JSZip 기본값은 무압축(STORE)이라 DEFLATE 를 명시해야 함.
+// 단 EPUB 규격상 mimetype 은 무압축이어야 하고, 불러온 EPUB 은 STORE 설정이 유지되지 않으므로 매번 다시 지정.
+function zipToEpubBlob(zip) {
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' })
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/epub+zip', compression: 'DEFLATE' })
 }
 
 // ─── Canvas 표지 렌더링 (이미지 없을 때 cover.png 생성) ──────────
@@ -527,6 +540,27 @@ function extractBase64Images(html, seen = new Map(), startCounter = 0) {
   })
 
   return { html: result, images: newImages }
+}
+
+// 본문 이미지를 압축하고, 형식이 바뀐 파일은 확장자와 본문 참조를 함께 바꿈
+async function optimizeEmbeddedImages(images, chapters) {
+  const renamed = new Map()
+  const optimized = await Promise.all(images.map(async (img) => {
+    const original = `data:${img.mime};base64,${img.data}`
+    const result = await optimizeEpubImage(original, EMBED_MAX)
+    if (result === original) return img
+    const [, mime, data] = result.match(/^data:([^;]+);base64,(.+)$/)
+    const filename = img.filename.replace(/\.\w+$/, `.${COVER_EXT_MAP[mime]}`)
+    renamed.set(img.filename, filename)
+    return { filename, mime, data }
+  }))
+  return {
+    images: optimized,
+    chapters: chapters.map(ch => ({
+      ...ch,
+      html: ch.html.replace(/src="images\/([^"]+)"/g, (m, name) => `src="images/${renamed.get(name) || name}"`),
+    })),
+  }
 }
 
 // ─── 메시지 → 챕터 배열 변환 ────────────────────────────────────
