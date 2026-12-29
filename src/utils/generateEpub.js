@@ -615,7 +615,7 @@ function messagesToChapters(messages, includeSadam) {
 
     if (msg.type === 'desc') {
       lastGroup = { speaker: null, type: null, channelName: null }
-      if (!chapterTitle) chapterTitle = msg.content.replace(/<[^>]*>/g, '').trim()
+      if (!chapterTitle) chapterTitle = msg.content.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '').trim()
       parts.push(`<p class="desc">${msg.content}</p>`)
       count++
       continue

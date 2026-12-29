@@ -395,11 +395,23 @@ function escHtml(str) {
     .replace(/>/g, '&gt;')
 }
 
+// 텍스트 노드 → HTML. 말 속의 줄바꿈은 <br /> 로 살리고, 원본 HTML 들여쓰기 흔적은 공백 1개로 합침.
+// 들여쓰기로 보는 것: 노드 맨 앞/뒤의 개행, 뒤에 탭이나 공백 2칸 이상이 따라오는 개행.
+// 구분 없이 살리면 태그 사이 개행까지 빈 줄로 보이고, 전부 합치면 이용자가 친 줄바꿈이 사라짐.
+function textToHtml(text) {
+  const [, lead, body, tail] = text.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  const html = escHtml(body)
+    .replace(/\r\n?/g, '\n')
+    .replace(/\s*\n(?:\t| {2,})\s*/g, ' ')
+    .replace(/[^\S\n]*\n[^\S\n]*/g, '\n')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/\n/g, '<br />');
+  return (lead ? ' ' : '') + html + (tail ? ' ' : '');
+}
+
 // 노드 하나를 HTML 문자열로 변환. 모든 엘리먼트 구조와 inline style 그대로 보존.
-// 텍스트 노드의 개행/연속 공백은 원본 HTML이 예쁘게 들여쓰기된 흔적이라 일반 공백 1개로 합침.
-// 안 그러면 white-space:pre-wrap로 렌더링하는 화면(코코포리아 스타일 등)에서 의도치 않은 줄바꿈이 보임.
 function nodeToHtml(node) {
-  if (node.nodeType === Node.TEXT_NODE) return escHtml(node.textContent.replace(/\s+/g, ' '));
+  if (node.nodeType === Node.TEXT_NODE) return textToHtml(node.textContent);
   if (node.nodeType === Node.ELEMENT_NODE) {
     if (node.classList.contains('dicegrouping')) {
       // "== $0" 아티팩트 텍스트 스트립, "(" ")" 및 하위 diceroll은 유지
@@ -458,7 +470,7 @@ function extractTextSkippingChildren(el, skipClasses) {
   const parts = [];
   for (const node of el.childNodes) {
     if (node.nodeType === Node.TEXT_NODE) {
-      parts.push(escHtml(node.textContent.replace(/\s+/g, ' ')));
+      parts.push(textToHtml(node.textContent));
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       const shouldSkip = skipClasses.some(cls => node.classList.contains(cls));
       if (!shouldSkip) {

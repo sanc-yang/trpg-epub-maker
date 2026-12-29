@@ -22,6 +22,19 @@ function escHtml(str) {
     .replace(/>/g, '&gt;')
 }
 
+// 한 메시지 안의 줄바꿈을 <br /> 로 고정.
+// CSS white-space 에 맡기면 eBook 뷰어마다 무시될 수 있어서 태그로 박아둠.
+function newlinesToBr(html) {
+  return html.replace(/[ \t]*(?:\r\n|\r|\n)/g, '<br />')
+}
+
+// textContent 는 <br> 을 통째로 버리므로 줄바꿈 문자로 바꿔서 읽음
+function textWithNewlines(el) {
+  const clone = el.cloneNode(true)
+  clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'))
+  return clone.textContent
+}
+
 /**
  * URL 또는 방 ID 문자열에서 room ID만 추출
  * - "https://ccfolia.com/rooms/abc123" → "abc123"
@@ -114,7 +127,7 @@ function firestoreDocsToMessages(docs) {
     // 'other' 또는 '잡담' 탭 = OOC 사담
     const isSadam = channelName === 'other' || channelName === '잡담'
 
-    let content = escHtml(text)
+    let content = newlinesToBr(escHtml(text))
     if (rollResult) {
       content += `<div style="font-size:0.85em;color:#888;margin-top:4px;">[🎲 ${escHtml(rollResult)}]</div>`
     }
@@ -177,7 +190,7 @@ export async function parseCcfoliaHtml(htmlString) {
     const channel = channelRaw.replace(/^\[/, '').replace(/\]$/, '').trim()
 
     const speaker = spans[1].textContent.trim()
-    const rawContent = spans[2].textContent.trim()
+    const rawContent = textWithNewlines(spans[2]).trim()
 
     if (!rawContent && !speaker) continue
 
@@ -203,6 +216,7 @@ export async function parseCcfoliaHtml(htmlString) {
     } else {
       content = escHtml(rawContent)
     }
+    content = newlinesToBr(content)
 
     messages.push({
       id: `ccfolia-html-${messages.length}`,
